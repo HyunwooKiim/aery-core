@@ -1,0 +1,15 @@
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+.env
+.env.*
+!.env.example
+*.log
+aery-ai/
+aery-aggregator-server/
+aery-grpc-server/
+aery-frontend/

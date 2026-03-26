@@ -1,0 +1,185 @@
+services:
+  kafka:
+    image: ${KAFKA_IMAGE:-apache/kafka:3.8.0}
+    container_name: ${KAFKA_CONTAINER_NAME:-aery-kafka}
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    environment:
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-MkU3OEVBNTcwNTJENDM2Qk}
+      KAFKA_NODE_ID: ${KAFKA_NODE_ID:-1}
+      KAFKA_PROCESS_ROLES: ${KAFKA_PROCESS_ROLES:-broker,controller}
+      KAFKA_CONTROLLER_LISTENER_NAMES: ${KAFKA_CONTROLLER_LISTENER_NAMES:-CONTROLLER}
+      KAFKA_LISTENERS: ${KAFKA_LISTENERS:-PLAINTEXT://:9092,CONTROLLER://:9093}
+      KAFKA_ADVERTISED_LISTENERS: ${KAFKA_ADVERTISED_LISTENERS:-PLAINTEXT://kafka:9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: ${KAFKA_LISTENER_SECURITY_PROTOCOL_MAP:-CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT}
+      KAFKA_CONTROLLER_QUORUM_VOTERS: ${KAFKA_CONTROLLER_QUORUM_VOTERS:-1@kafka:9093}
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: ${KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR:-1}
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: ${KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR:-1}
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: ${KAFKA_TRANSACTION_STATE_LOG_MIN_ISR:-1}
+      KAFKA_NUM_PARTITIONS: ${KAFKA_NUM_PARTITIONS:-1}
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: ${KAFKA_AUTO_CREATE_TOPICS_ENABLE:-true}
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    labels:
+      aery.depends_on: ${KAFKA_DEPENDS_ON}
+    networks:
+      - aery-observability-net
+    restart: unless-stopped
+
+  kafka-init:
+    image: ${KAFKA_IMAGE:-apache/kafka:3.8.0}
+    container_name: ${KAFKA_INIT_CONTAINER_NAME:-aery-kafka-init}
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command: >
+      bash -c "/opt/kafka/bin/kafka-topics.sh --bootstrap-server ${SPRING_KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      --create --if-not-exists --topic ${AERY_KAFKA_FLOW_TOPIC:-aery.flow.events}
+      --partitions ${KAFKA_FLOW_TOPIC_PARTITIONS:-1} --replication-factor ${KAFKA_FLOW_TOPIC_REPLICATION_FACTOR:-1}"
+    networks:
+      - aery-observability-net
+    restart: "no"
+
+  collector:
+    build:
+      context: ./aery-grpc-server
+      dockerfile: Dockerfile
+    container_name: aery-collector
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      AERY_KAFKA_FLOW_TOPIC: ${AERY_KAFKA_FLOW_TOPIC:-aery.flow.events}
+      SPRING_APPLICATION_NAME: ${COLLECTOR_SPRING_APPLICATION_NAME:-aery-collector}
+      SERVER_PORT: ${COLLECTOR_SERVER_PORT:-8080}
+      SERVER_TOMCAT_THREADS_MAX: ${COLLECTOR_SERVER_TOMCAT_THREADS_MAX:-200}
+      SERVER_TOMCAT_THREADS_MIN_SPARE: ${COLLECTOR_SERVER_TOMCAT_THREADS_MIN_SPARE:-20}
+      GRPC_SERVER_PORT: ${COLLECTOR_GRPC_SERVER_PORT:-9090}
+      SPRING_KAFKA_PRODUCER_ACKS: ${SPRING_KAFKA_PRODUCER_ACKS:-all}
+      SPRING_KAFKA_PRODUCER_RETRIES: ${SPRING_KAFKA_PRODUCER_RETRIES:-3}
+      SPRING_KAFKA_PRODUCER_PROPERTIES_LINGER_MS: ${SPRING_KAFKA_PRODUCER_PROPERTIES_LINGER_MS:-5}
+      SPRING_KAFKA_PRODUCER_PROPERTIES_BATCH_SIZE: ${SPRING_KAFKA_PRODUCER_PROPERTIES_BATCH_SIZE:-16384}
+      SPRING_KAFKA_PRODUCER_PROPERTIES_COMPRESSION_TYPE: ${SPRING_KAFKA_PRODUCER_PROPERTIES_COMPRESSION_TYPE:-lz4}
+      SPRING_KAFKA_PRODUCER_PROPERTIES_BUFFER_MEMORY: ${SPRING_KAFKA_PRODUCER_PROPERTIES_BUFFER_MEMORY:-33554432}
+      SPRING_KAFKA_PRODUCER_PROPERTIES_REQUEST_TIMEOUT_MS: ${SPRING_KAFKA_PRODUCER_PROPERTIES_REQUEST_TIMEOUT_MS:-30000}
+      SPRING_KAFKA_PRODUCER_VALUE_SERIALIZER: ${SPRING_KAFKA_PRODUCER_VALUE_SERIALIZER:-org.springframework.kafka.support.serializer.JsonSerializer}
+      SPRING_KAFKA_PRODUCER_KEY_SERIALIZER: ${SPRING_KAFKA_PRODUCER_KEY_SERIALIZER:-org.apache.kafka.common.serialization.StringSerializer}
+    ports:
+      - "${COLLECTOR_HTTP_PORT:-8080}:8080"
+      - "${COLLECTOR_GRPC_PORT:-9090}:9090"
+    labels:
+      aery.depends_on: ${COLLECTOR_DEPENDS_ON}
+    networks:
+      - aery-observability-net
+    restart: unless-stopped
+
+  aggregator:
+    build:
+      context: ./aery-aggregator-server
+      dockerfile: Dockerfile
+    container_name: aery-aggregator
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      SERVER_PORT: ${AGGREGATOR_SERVER_PORT:-8080}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      AERY_KAFKA_FLOW_TOPIC: ${AERY_KAFKA_FLOW_TOPIC:-aery.flow.events}
+      SPRING_DATA_REDIS_HOST: ${SPRING_DATA_REDIS_HOST:-aery-redis}
+      SPRING_DATA_REDIS_PORT: ${SPRING_DATA_REDIS_PORT:-6379}
+      SPRING_NEO4J_URI: ${SPRING_NEO4J_URI:-bolt://aery-neo4j:7687}
+      SPRING_NEO4J_AUTHENTICATION_USERNAME: ${SPRING_NEO4J_AUTHENTICATION_USERNAME:-neo4j}
+      SPRING_NEO4J_AUTHENTICATION_PASSWORD: ${SPRING_NEO4J_AUTHENTICATION_PASSWORD:-neo4j}
+      AERY_INFLUX_URL: ${AERY_INFLUX_URL:-http://aery-influxdb:8086}
+      AERY_INFLUX_ORG: ${AERY_INFLUX_ORG:-aery}
+      AERY_INFLUX_BUCKET: ${AERY_INFLUX_BUCKET:-aery}
+      AERY_INFLUX_TOKEN: ${AERY_INFLUX_TOKEN:-dev-token}
+      AERY_AI_ENABLED: ${AERY_AI_ENABLED:-false}
+      AERY_AI_BASE_URL: ${AERY_AI_BASE_URL:-http://aery-ai:8000}
+      AERY_AI_TIMEOUT_MS: ${AERY_AI_TIMEOUT_MS:-1500}
+      SPRING_APPLICATION_NAME: ${AGGREGATOR_SPRING_APPLICATION_NAME:-aery-aggregator}
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:h2:mem:aery;MODE=PostgreSQL;DB_CLOSE_DELAY=-1}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-sa}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: ${SPRING_DATASOURCE_DRIVER_CLASS_NAME:-org.h2.Driver}
+      AERY_SNAPSHOT_INTERVAL_MS: ${AERY_SNAPSHOT_INTERVAL_MS:-3000}
+      AERY_KAFKA_LISTENER_AUTO_STARTUP: ${AERY_KAFKA_LISTENER_AUTO_STARTUP:-true}
+      SPRING_KAFKA_CONSUMER_GROUP_ID: ${SPRING_KAFKA_CONSUMER_GROUP_ID:-aery-aggregator-group}
+      SPRING_KAFKA_CONSUMER_AUTO_OFFSET_RESET: ${SPRING_KAFKA_CONSUMER_AUTO_OFFSET_RESET:-latest}
+      SPRING_KAFKA_CONSUMER_KEY_DESERIALIZER: ${SPRING_KAFKA_CONSUMER_KEY_DESERIALIZER:-org.apache.kafka.common.serialization.StringDeserializer}
+      SPRING_KAFKA_CONSUMER_VALUE_DESERIALIZER: ${SPRING_KAFKA_CONSUMER_VALUE_DESERIALIZER:-org.springframework.kafka.support.serializer.JsonDeserializer}
+      SPRING_KAFKA_CONSUMER_PROPERTIES_SPRING_JSON_VALUE_DEFAULT_TYPE: ${SPRING_KAFKA_CONSUMER_PROPERTIES_SPRING_JSON_VALUE_DEFAULT_TYPE:-stuckgwak.com.aeryaggregatorserver.model.FlowEvent}
+      SPRING_KAFKA_CONSUMER_PROPERTIES_SPRING_JSON_TRUSTED_PACKAGES: ${SPRING_KAFKA_CONSUMER_PROPERTIES_SPRING_JSON_TRUSTED_PACKAGES:-stuckgwak.com.aerygrpcserver.dto,stuckgwak.com.aeryaggregatorserver.model}
+      SPRING_KAFKA_CONSUMER_PROPERTIES_SPRING_JSON_USE_TYPE_HEADERS: ${SPRING_KAFKA_CONSUMER_PROPERTIES_SPRING_JSON_USE_TYPE_HEADERS:-false}
+      SPRING_KAFKA_LISTENER_ACK_MODE: ${SPRING_KAFKA_LISTENER_ACK_MODE:-record}
+    ports:
+      - "${AGGREGATOR_HTTP_PORT:-8081}:8080"
+    labels:
+      aery.depends_on: ${AGGREGATOR_DEPENDS_ON}
+    networks:
+      - aery-observability-net
+    restart: unless-stopped
+
+  ebpf-agent:
+    build:
+      context: ../aery-agent/ebpf-agent
+      dockerfile: Dockerfile
+    container_name: ${EBPF_AGENT_CONTAINER_NAME:-aery-ebpf-agent}
+    depends_on:
+      collector:
+        condition: service_started
+    environment:
+      AERY_AGENT_HOST_ID: ${AERY_AGENT_HOST_ID}
+      AERY_AGENT_COLLECTOR_URL: ${AERY_AGENT_COLLECTOR_URL:-http://collector:8080/collector/flows}
+      AERY_AGENT_SOURCE: ${AERY_AGENT_SOURCE:-ebpf}
+      AERY_AGENT_ALLOW_NON_EBPF: ${AERY_AGENT_ALLOW_NON_EBPF:-false}
+      AERY_AGENT_EBPF_OBJECT_PATH: ${AERY_AGENT_EBPF_OBJECT_PATH:-/opt/aery/ebpf/flow_connect.bpf.o}
+      AERY_AGENT_BATCH_SIZE: ${AERY_AGENT_BATCH_SIZE:-50}
+      AERY_AGENT_CHANNEL_SIZE: ${AERY_AGENT_CHANNEL_SIZE:-1000}
+      AERY_AGENT_FLUSH_INTERVAL_MS: ${AERY_AGENT_FLUSH_INTERVAL_MS:-2000}
+      AERY_AGENT_EVENT_INTERVAL_MS: ${AERY_AGENT_EVENT_INTERVAL_MS:-500}
+      AERY_AGENT_RETRY_COUNT: ${AERY_AGENT_RETRY_COUNT:-3}
+      AERY_AGENT_RETRY_BACKOFF_MS: ${AERY_AGENT_RETRY_BACKOFF_MS:-300}
+      AERY_AGENT_REQUEST_TIMEOUT_MS: ${AERY_AGENT_REQUEST_TIMEOUT_MS:-3000}
+      AERY_AGENT_DOCKER_DISCOVERY: ${AERY_AGENT_DOCKER_DISCOVERY:-true}
+      AERY_AGENT_DOCKER_ENDPOINT: ${AERY_AGENT_DOCKER_ENDPOINT:-unix:///var/run/docker.sock}
+      AERY_AGENT_DOCKER_SCAN_INTERVAL_MS: ${AERY_AGENT_DOCKER_SCAN_INTERVAL_MS:-5000}
+      AERY_AGENT_HEALTH_PORT: ${AERY_AGENT_HEALTH_PORT:-18080}
+    cap_add:
+      - BPF
+      - PERFMON
+      - SYS_ADMIN
+      - SYS_RESOURCE
+      - NET_ADMIN
+    security_opt:
+      - apparmor:unconfined
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /sys/fs/bpf:/sys/fs/bpf
+      - /sys/kernel/debug:/sys/kernel/debug
+      - /lib/modules:/lib/modules:ro
+      - ${AERY_AGENT_EBPF_OBJECT_HOST_DIR:-../aery-agent/ebpf-agent/bpf}:/opt/aery/ebpf:ro
+    ports:
+      - "${EBPF_AGENT_HEALTH_PORT:-18081}:${AERY_AGENT_HEALTH_PORT:-18080}"
+    labels:
+      aery.depends_on: ${EBPF_AGENT_DEPENDS_ON}
+    networks:
+      - aery-observability-net
+    restart: unless-stopped
+
+volumes:
+  kafka_data:
+
+networks:
+  aery-observability-net:
+    external: true
