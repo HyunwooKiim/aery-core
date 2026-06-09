@@ -108,10 +108,11 @@ services:
       AERY_AI_BASE_URL: ${AERY_AI_BASE_URL:-http://aery-ai:8000}
       AERY_AI_TIMEOUT_MS: ${AERY_AI_TIMEOUT_MS:-1500}
       SPRING_APPLICATION_NAME: ${AGGREGATOR_SPRING_APPLICATION_NAME:-aery-aggregator}
-      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:h2:mem:aery;MODE=PostgreSQL;DB_CLOSE_DELAY=-1}
-      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-sa}
-      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-}
-      SPRING_DATASOURCE_DRIVER_CLASS_NAME: ${SPRING_DATASOURCE_DRIVER_CLASS_NAME:-org.h2.Driver}
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://aery-profile-db:5432/aery_profile}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-aery}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-aery}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: ${SPRING_DATASOURCE_DRIVER_CLASS_NAME:-org.postgresql.Driver}
+      SPRING_JPA_DATABASE_PLATFORM: ${SPRING_JPA_DATABASE_PLATFORM:-org.hibernate.dialect.PostgreSQLDialect}
       AERY_SNAPSHOT_INTERVAL_MS: ${AERY_SNAPSHOT_INTERVAL_MS:-3000}
       AERY_KAFKA_LISTENER_AUTO_STARTUP: ${AERY_KAFKA_LISTENER_AUTO_STARTUP:-true}
       SPRING_KAFKA_CONSUMER_GROUP_ID: ${SPRING_KAFKA_CONSUMER_GROUP_ID:-aery-aggregator-group}
@@ -126,6 +127,24 @@ services:
       - "${AGGREGATOR_HTTP_PORT:-8081}:8080"
     labels:
       aery.depends_on: ${AGGREGATOR_DEPENDS_ON}
+    networks:
+      - aery-observability-net
+    restart: unless-stopped
+
+  aery-ai:
+    build:
+      context: ./aery-ai
+      dockerfile: Dockerfile
+    container_name: aery-ai
+    environment:
+      AERY_AI_PROVIDER: ${AERY_AI_PROVIDER:-ollama}
+      AERY_AI_GEMINI_API_KEY: ${AERY_AI_GEMINI_API_KEY:-}
+      AERY_AI_GEMINI_MODEL: ${AERY_AI_GEMINI_MODEL:-gemini-1.5-flash}
+      AERY_AI_OLLAMA_BASE_URL: ${AERY_AI_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      AERY_AI_OLLAMA_MODEL: ${AERY_AI_OLLAMA_MODEL:-llama3.1:latest}
+      AERY_AI_TIMEOUT_MS: ${AERY_AI_TIMEOUT_MS:-30000}
+    ports:
+      - "${AERY_AI_PORT:-8000}:8000"
     networks:
       - aery-observability-net
     restart: unless-stopped
